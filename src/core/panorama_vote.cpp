@@ -46,6 +46,7 @@ void PanoramaVoteHandler::VoteCast(IGameEvent *event) {
 		m_voteHandler(VoteAction::Vote, controller->GetPlayerSlot(), event->GetInt("vote_option"));
 	}
 
+	UpdateVoteCounts();
 	CheckForEarlyVoteClose();
 }
 
@@ -195,7 +196,7 @@ void PanoramaVoteHandler::InitVoters(IRecipientFilter* filter) {
 	}
 
 	const CPlayerBitVec& recipients = filter->GetRecipients();
-	for (int i = 0; i < filter->GetRecipientCount(); ++i) {
+	for (int i = 0; i < recipients.GetNumBits(); ++i) {
 		if (recipients.IsBitSet(i)) {
 			m_voters.push_back(i);
 		}

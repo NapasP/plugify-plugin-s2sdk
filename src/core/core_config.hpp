@@ -13,6 +13,7 @@ public:
 
 	bool IsSilentChatTrigger(std::string_view message) const;
 	bool IsPublicChatTrigger(std::string_view message) const;
+	size_t GetChatTriggerLength(std::string_view message) const;
 	bool IsRegexMatch(std::string_view message) const;
 
 private:
@@ -21,7 +22,7 @@ private:
 public:
 	std::vector<plg::string> PublicChatTrigger{"!"};
 	std::vector<plg::string> SilentChatTrigger{"/"};
-	//std::vector<std::regex> FilterConsoleCleaner{};
+	std::vector<std::regex> FilterConsoleCleaner{};
 	plg::string ServerLanguage{"en"};
 	bool FollowCS2ServerGuidelines{true};
 	bool FixFlashAlertMessage{true};

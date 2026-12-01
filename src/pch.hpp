@@ -31,7 +31,9 @@
 #include <thread>
 #include <execution>
 #include <random>
-//#include <regex>
+#include <regex>
+#include <bit>
+#include <type_traits>
 
 namespace fs = std::filesystem;
 

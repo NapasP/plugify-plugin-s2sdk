@@ -11,44 +11,16 @@
 
 #include "player_manager.hpp"
 #include "listeners.hpp"
+#include "localization.hpp"
 
 constexpr int CLIENT_LANGUAGE_ID = INT_MAX;
 constexpr int CLIENT_OPERATING_SYSTEMID = INT_MAX - 1;
 
-// `cl_language` reports the Steam language name; translation files are keyed by ISO code.
-const plg::flat_hash_map<std::string_view, std::string_view, plg::case_insensitive_hash, plg::case_insensitive_equal> s_languageCodes = {
-	{"english", "en"},
-	{"german", "de"},
-	{"french", "fr"},
-	{"italian", "it"},
-	{"koreana", "ko"},
-	{"spanish", "es"},
-	{"schinese", "zh-CN"},
-	{"tchinese", "zh-TW"},
-	{"russian", "ru"},
-	{"thai", "th"},
-	{"japanese", "ja"},
-	{"portuguese", "pt"},
-	{"polish", "pl"},
-	{"danish", "da"},
-	{"dutch", "nl"},
-	{"finnish", "fi"},
-	{"norwegian", "no"},
-	{"swedish", "sv"},
-	{"hungarian", "hu"},
-	{"czech", "cs"},
-	{"romanian", "ro"},
-	{"turkish", "tr"},
-	{"brazilian", "pt-BR"},
-	{"bulgarian", "bg"},
-	{"greek", "el"},
-	{"ukrainian", "uk"},
-	{"latam", "es-419"},
-	{"vietnamese", "vi"},
-	{"indonesian", "id"},
-};
-
 CBasePlayerController* Player::GetController() const {
+	if (!m_onMap) {
+		return nullptr;
+	}
+
 	auto entIndex = GetEntityIndex();
 	CBaseEntity* entity = static_cast<CBaseEntity*>(g_pGameEntitySystem->GetEntityInstance(entIndex));
 	if (!entity) {
@@ -180,11 +152,17 @@ float Player::GetTimeConnected() const {
 		return 0;
 	}
 
-	return GetNetInfo()->GetTimeConnected();
+	INetChannelInfo* netInfo = GetNetInfo();
+	return netInfo ? netInfo->GetTimeConnected() : 0;
 }
 
 float Player::GetLatency() const {
-	return GetNetInfo()->GetAvgLatency();
+	if (!IsConnected() || IsFakeClient()) {
+		return 0;
+	}
+	
+	INetChannelInfo* netInfo = GetNetInfo();
+	return netInfo ? netInfo->GetAvgLatency() : 0;
 }
 
 void Player::Kick(const char* internalReason, ENetworkDisconnectionReason reason) const {
@@ -199,9 +177,8 @@ void Player::OnRepondCvarValue(const CCLCMsg_RespondCvarValue_t& msg) {
 	switch (msg.cookie()) {
 		case CLIENT_LANGUAGE_ID: {
 			m_language = msg.value();
-			auto it = s_languageCodes.find(msg.value());
-			if (it != s_languageCodes.end()) {
-				m_languageCode = it->second;
+			if (auto code = lang::GetCode(msg.value()); !code.empty()) {
+				m_languageCode = code;
 			}
 			break;
 		}
@@ -225,10 +202,30 @@ void Player::OnRepondCvarValue(const CCLCMsg_RespondCvarValue_t& msg) {
 
 PlayerManager PlayerManager::instance;
 
+// A client sends voice packets many times per second while talking, a longer gap means it stopped
+static constexpr double kSpeakingEndDelay = 0.3;
+
+void PlayerManager::OnClientVoiceData(CPlayerSlot slot) {
+	if (Player* player = ToPlayer(slot)) {
+		player->m_lastVoiceTime = Plat_FloatTime();
+		if (!player->m_speaking) {
+			player->m_speaking = true;
+			g_ClientSpeakingStartListenerManager(slot);
+		}
+	}
+}
+
 void PlayerManager::OnGameFrame() {
 	static double s_nextUpdate = 0.0;
 
 	double currentTime = Plat_FloatTime();
+	for (Player& player : m_players) {
+		if (player.m_speaking && currentTime - player.m_lastVoiceTime > kSpeakingEndDelay) {
+			player.m_speaking = false;
+			g_ClientSpeakingEndListenerManager(player.GetPlayerSlot());
+		}
+	}
+
 	if (currentTime > s_nextUpdate) {
 		UpdatePlayers();
 
@@ -282,9 +279,71 @@ ENetworkDisconnectionReason PlayerManager::OnClientConnect(char const* name, cha
 	return result;
 }
 
+ListenOverride Player::GetListenOverride(uint64 steamID64) const {
+	auto it = m_listenOverrides.find(steamID64);
+	return it != m_listenOverrides.end() ? it->second : Listen_Default;
+}
+
+void Player::SetListenOverride(uint64 steamID64, ListenOverride listen) {
+	if (listen == Listen_Default) {
+		m_listenOverrides.erase(steamID64);
+	} else {
+		m_listenOverrides[steamID64] = listen;
+	}
+}
+
+ListenOverride Player::GetChatListenOverride(uint64 steamID64) const {
+	auto it = m_chatListenOverrides.find(steamID64);
+	return it != m_chatListenOverrides.end() ? it->second : Listen_Default;
+}
+
+void Player::SetChatListenOverride(uint64 steamID64, ListenOverride listen) {
+	if (listen == Listen_Default) {
+		m_chatListenOverrides.erase(steamID64);
+	} else {
+		m_chatListenOverrides[steamID64] = listen;
+	}
+}
+
+std::optional<bool> Player::ResolveAccess(const Player& sender, uint8_t senderFlags, uint8_t receiverFlags, const plg::flat_hash_map<uint64, ListenOverride>& overrides) const {
+	if (senderFlags & Speak_Muted) {
+		return false;
+	}
+
+	if (!overrides.empty()) {
+		auto it = overrides.find(sender.GetSteamId().ConvertToUint64());
+		if (it != overrides.end()) {
+			return it->second == Listen_Hear;
+		}
+	}
+
+	if ((senderFlags & Speak_All) || (receiverFlags & Speak_ListenAll)) {
+		return true;
+	}
+
+	if ((senderFlags & Speak_Team) || (receiverFlags & Speak_ListenTeam)) {
+		auto receiverController = GetController();
+		auto senderController = sender.GetController();
+		if (receiverController && senderController) {
+			return *receiverController->m_iTeamNum == *senderController->m_iTeamNum;
+		}
+	}
+
+	return std::nullopt;
+}
+
+std::optional<bool> Player::CanHearVoice(const Player& sender) const {
+	return ResolveAccess(sender, sender.m_voiceFlags, m_voiceFlags, m_listenOverrides);
+}
+
+std::optional<bool> Player::CanSeeChat(const Player& sender) const {
+	return ResolveAccess(sender, sender.m_chatFlags, m_chatFlags, m_chatListenOverrides);
+}
+
 void PlayerManager::OnClientConnected(CPlayerSlot slot, uint64 steamID64) {
 	if (Player* player = ToPlayer(slot)) {
-		player->Init(slot, steamID64);
+		player->Init(slot, steamID64, utils::GetClientBySlot(slot));
+		g_ClientSessionStartListenerManager(slot);
 		g_ClientConnectedListenerManager(slot);
 	}
 }
@@ -294,11 +353,32 @@ void PlayerManager::QueryClientInfo(CPlayerSlot slot) {
 	cvars::SendConVarValueQueryToClient(slot, "engine_ostype", CLIENT_OPERATING_SYSTEMID);
 }
 
-void PlayerManager::OnClientPutInServer(CPlayerSlot slot, char const* name) {
+void PlayerManager::OnClientReactivate(CServerSideClientBase* client) {
+	Player* player = FindSession(client);
+	Player* target = ToPlayer(client->GetPlayerSlot());
+	if (player == nullptr || target == nullptr || player == target) {
+		return;
+	}
+
+	// The target can still hold a client whose own Reactivate comes later
+	std::swap(*player, *target);
+	target->SetPlayerSlot(client->GetPlayerSlot());
+	if (player->GetSessionClient()) {
+		player->SetPlayerSlot(static_cast<int>(player - m_players.data()));
+	}
+}
+
+void PlayerManager::OnClientPutInServer(CPlayerSlot slot, char const* name, uint64 steamID64) {
 	if (Player* player = ToPlayer(slot)) {
-		// For bots only
-		if (player->GetPlayerSlot() == INVALID_PLAYER_SLOT) {
-			player->Init(slot, 0);
+		if (player->GetSessionClient()) {
+			player->SetOnMap(true);
+		} else {
+			// The plugin was loaded in the middle of the session and missed OnClientConnected
+			player->Init(slot, steamID64, utils::GetClientBySlot(slot));
+			if (!player->IsFakeClient()) {
+				QueryClientInfo(slot);
+			}
+			g_ClientSessionStartListenerManager(slot);
 		}
 
 		g_ClientPutInServerListenerManager(slot);
@@ -306,11 +386,28 @@ void PlayerManager::OnClientPutInServer(CPlayerSlot slot, char const* name) {
 }
 
 void PlayerManager::OnClientDisconnect(CPlayerSlot slot, ENetworkDisconnectionReason reason) {
+	// Plugins should get the end of speech before the player is gone
+	if (Player* player = ToPlayer(slot); player && player->m_speaking) {
+		player->m_speaking = false;
+		g_ClientSpeakingEndListenerManager(slot);
+	}
+
 	g_ClientDisconnectListenerManager(slot, reason);
+
+	if (Player* player = ToPlayer(slot)) {
+		player->SetOnMap(false);
+	}
+}
+
+void PlayerManager::OnClientSessionEnd(CPlayerSlot slot, ENetworkDisconnectionReason reason) {
+	g_ClientSessionEndListenerManager(slot, reason);
 }
 
 void PlayerManager::OnClientDisconnected(CPlayerSlot slot) {
 	if (Player* player = ToPlayer(slot)) {
+		if (player->m_speaking) {
+			g_ClientSpeakingEndListenerManager(slot);
+		}
 		player->Reset();
 	}
 }
@@ -339,7 +436,7 @@ void PlayerManager::OnRespondCvarValue(CServerSideClientBase* client, const CCLC
 }
 
 void PlayerManager::UpdatePlayers() {
-	if(!gpGlobals)
+	if (!gpGlobals || !g_pSteam)
 		return;
 
 	for (int i = 0; i < gpGlobals->maxClients; ++i) {
@@ -422,6 +519,16 @@ Player* PlayerManager::ToPlayer(CPlayerUserId userID) const {
 Player* PlayerManager::ToPlayer(CSteamID steamid, bool validate) const {
 	for (const auto& player : m_players) {
 		if (utils::IsPlayerSlot(player.GetPlayerSlot()) && player.GetSteamId(validate) == steamid) {
+			return const_cast<Player*>(&player);
+		}
+	}
+
+	return nullptr;
+}
+
+Player* PlayerManager::FindSession(const CServerSideClientBase* client) const {
+	for (const auto& player : m_players) {
+		if (player.GetSessionClient() == client) {
 			return const_cast<Player*>(&player);
 		}
 	}

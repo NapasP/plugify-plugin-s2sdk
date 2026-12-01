@@ -64,7 +64,7 @@ bool ConCommandManager::RemoveCommandListener(std::string_view name, ConCommandL
 	if (it != m_cmdLookup.end()) {
 		auto commandInfo = it->second;
 		auto status = commandInfo->callbacks[mode].Unregister(callback);
-		if (commandInfo->callbacks[HookMode::Pre].Empty() && commandInfo->callbacks[HookMode::Post].Empty()) {
+		if (commandInfo->defaultCommand && commandInfo->callbacks[HookMode::Pre].Empty() && commandInfo->callbacks[HookMode::Post].Empty()) {
 			m_cmdLookup.erase(it);
 		}
 		return status;
@@ -82,12 +82,16 @@ bool ConCommandManager::AddValveCommand(std::string_view name, std::string_view 
 	}
 
 	auto it = m_cmdLookup.find(name);
-	if (it != m_cmdLookup.end() || g_pCVar->FindConVar(name.data()).IsValidRef() || g_pCVar->FindConCommand(name.data()).IsValidRef()) {
+	auto existingRef = g_pCVar->FindConCommand(name.data());
+
+	bool reusable = existingRef.IsValidRef() && !existingRef.GetRawData()->HasCallback() && (it == m_cmdLookup.end() || it->second->defaultCommand);
+
+	if (!reusable && (it != m_cmdLookup.end() || g_pCVar->FindConVar(name.data()).IsValidRef() || existingRef.IsValidRef())) {
 		plg::print(LS_WARNING, "Command '{}' is already exists\n", name);
 		return false;
 	}
 
-	auto commandInfo = std::make_shared<ConCommandInfo>();
+	auto commandInfo = it != m_cmdLookup.end() ? it->second : std::make_shared<ConCommandInfo>();
 
 	ConCommandCreation_t setup;
 	setup.m_pszName = name.data();
@@ -99,8 +103,11 @@ bool ConCommandManager::AddValveCommand(std::string_view name, std::string_view 
 	commandInfo->commandRef = g_pCVar->RegisterConCommand(setup, ConVar_GetDefaultFlags());
 	commandInfo->command = commandInfo->commandRef.GetRawData();
 	commandInfo->permission = permission;
+	commandInfo->defaultCommand = false;
 
-	m_cmdLookup.emplace(name, commandInfo);
+	if (it == m_cmdLookup.end()) {
+		m_cmdLookup.emplace(name, commandInfo);
+	}
 	return true;
 }
 
@@ -121,6 +128,10 @@ bool ConCommandManager::RemoveValveCommand(std::string_view name) {
 		return true;
 	}
 
+	if (!commandRef.GetRawData()->HasCallback()) {
+		return false;
+	}
+
 	g_pCVar->UnregisterConCommandCallbacks(commandRef);
 	return true;
 }
@@ -137,7 +148,7 @@ bool ConCommandManager::IsValidValveCommand(std::string_view name) {
 	return commandRef.IsValidRef();
 }
 
-static bool CheckCommandAccess(CPlayerSlot slot, const plg::string& permission) {
+static bool CheckCommandAccess(CPlayerSlot slot, const plg::string& permission, bool notify) {
 	if (permission.empty()) {
 		return true;
 	}
@@ -156,8 +167,11 @@ static bool CheckCommandAccess(CPlayerSlot slot, const plg::string& permission) 
 		return false;
 	}
 
-	if (permissions::HasPermission(player->GetSteamId().ConvertToUint64(), permission) != permissions::Status::Allow) {
-		utils::PrintChat(slot, lang::Get(slot, "S2SDK.Command.NoAccess").value_or("You don't have access to this command."));
+	CSteamID steamID = player->GetSteamId(true);
+	if (!steamID.IsValid() || permissions::HasPermission(steamID.ConvertToUint64(), permission) != permissions::Status::Allow) {
+		if (notify) {
+			utils::PrintChat(slot, lang::Get(slot, "S2SDK.Command.NoAccess").value_or("You don't have access to this command."));
+		}
 		return false;
 	}
 
@@ -205,7 +219,7 @@ ResultType ConCommandManager::ExecuteCommandCallbacks(std::string_view name, con
 	if (it != m_cmdLookup.end()) {
 		auto commandInfo = it->second;
 
-		if (!CheckCommandAccess(caller, commandInfo->permission)) {
+		if (!CheckCommandAccess(caller, commandInfo->permission, mode == HookMode::Post)) {
 			return result;
 		}
 
@@ -254,7 +268,8 @@ ResultType ConCommandManager::DispatchConCommand(const CCommandContext* ctx, con
     		std::string_view message_sv = args->ArgS();
     		trim_left(message_sv, '"');
     		trim_right(message_sv, '"');
-    		message_sv.remove_prefix(1);
+    		trim_left(message_sv, ' ');
+    		message_sv.remove_prefix(g_pCoreConfig->GetChatTriggerLength(message_sv));
 
     		CCommand nargs;
     		nargs.Tokenize(CUtlString(message_sv));

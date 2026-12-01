@@ -58,7 +58,7 @@ class CModule final
     CAddress             m_base_address{};
     size_t               m_size{};
     std::string          m_module_name{};
-    CreateInterfaceFn    m_createInterface;
+    CreateInterfaceFn    m_createInterface{};
 
     mutable plg::flat_hash_map<std::string, CAddress, plg::string_hash, std::equal_to<>>              m_cached_vtables{};
     mutable plg::flat_hash_map<std::string, std::vector<CAddress>, plg::string_hash, std::equal_to<>> m_vtable_functions{};
@@ -97,7 +97,11 @@ class CModule final
     void DumpVtables();
     std::vector<std::unique_ptr<VTable>> m_vtables{};
 
-#ifndef PLATFORM_WINDOWS
+#ifdef PLATFORM_WINDOWS
+	// __std_type_info_data* of type_infos whose name cache was filled by our name() calls;
+	// reset in ~CModule() so no dangling pointer is left after our DLL unloads
+	plg::flat_hash_set<void*> m_owned_type_names{};
+#else
 	struct RunTimeTypeInfo
 	{
 		CAddress class_typeinfo;
@@ -128,7 +132,7 @@ class CModule final
 
 public:
     CModule() = default;
-	//~CModule();
+	~CModule();
 
     CModule(const CModule&)     = delete;
     CModule(CModule&&) noexcept = delete;
@@ -168,6 +172,10 @@ public:
     [[nodiscard]] std::vector<CAddress> FindPtrs(CAddress ptr) const;
 
 	[[nodiscard]] CAddress              FindInterface(std::string_view name) const;
+	[[nodiscard]] std::vector<CAddress> FindStaticInstances(CAddress vtable) const;
+	[[nodiscard]] CAddress              FindLazySingleton(CAddress vtable) const;
+
+	[[nodiscard]] static CAddress FollowFirstBranch(CAddress function, size_t maxLength = 0x40);
 
 	[[nodiscard]] std::vector<CAddress> GetVFunctionsFromVTable(std::string_view vtableName) const;
 	void LoopVFunctions(std::string_view vtable_name, const std::function<bool(CAddress)>& callback) const;
@@ -176,6 +184,7 @@ public:
     [[nodiscard]] CAddress              GetFunctionByName(std::string_view proc_name) const;
     [[nodiscard]] CAddress              GetTypeInfoFromName(std::string_view name) const;
 
+	[[nodiscard]] std::vector<RunTimeVTableInfo>  GetVirtualTablesByName(std::string_view name) const;
 	[[nodiscard]] std::vector<RunTimeVTableInfo>  FindVtablePartial(std::string_view vtable_name) const;
     [[nodiscard]] bool                            IsPointerDerivedFrom(void* ptr, std::string_view vtable_name) const;
     [[nodiscard]] std::vector<CAddress>           IntersectFunctionReferences(std::vector<std::span<const ReferenceEntry>>& reference_sets) const;

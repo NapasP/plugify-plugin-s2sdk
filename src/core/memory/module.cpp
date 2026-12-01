@@ -7,6 +7,8 @@
 #include "module.hpp"
 #include "scan.hpp"
 
+#include <Zydis/Zydis.h>
+
 #ifdef PLATFORM_WINDOWS
 #    include <format>
 #else
@@ -185,6 +187,102 @@ std::vector<CAddress> CModule::FindPtrs(CAddress ptr) const
     return results;
 }
 
+std::vector<CAddress> CModule::FindStaticInstances(CAddress vtable) const
+{
+    std::vector<CAddress> results{};
+
+    for (const auto& segment : m_segments)
+    {
+        if (!(segment.flags & SegFlags::W))
+            continue;
+
+        for (const auto& tmp : scan::FindPtrs(segment.address, segment.size, vtable))
+        {
+            results.emplace_back(tmp + segment.address);
+        }
+    }
+
+    return results;
+}
+
+CAddress CModule::FollowFirstBranch(CAddress function, size_t maxLength)
+{
+    ZydisDecoder decoder{};
+    if (ZYAN_FAILED(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64)))
+        return {};
+
+    ZydisDecodedInstruction instr{};
+    ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT]{};
+    for (CAddress ip = function; ip < function + maxLength; ip += instr.length)
+    {
+        if (ZYAN_FAILED(ZydisDecoderDecodeFull(&decoder, ip, ZYDIS_MAX_INSTRUCTION_LENGTH, &instr, operands)))
+            return {};
+
+        if ((instr.mnemonic == ZYDIS_MNEMONIC_CALL || instr.mnemonic == ZYDIS_MNEMONIC_JMP) && (instr.attributes & ZYDIS_ATTRIB_IS_RELATIVE))
+        {
+            ZyanU64 target = 0;
+            if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&instr, &operands[0], ip, &target)))
+                return target;
+            return {};
+        }
+
+        if (instr.mnemonic == ZYDIS_MNEMONIC_RET)
+            return {};
+    }
+
+    return {};
+}
+
+// first mov [rip+global], reg64 after ip, within the same function
+static CAddress FindGlobalStore(const ZydisDecoder& decoder, CAddress ip, size_t maxLength)
+{
+    ZydisDecodedInstruction instr{};
+    ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT]{};
+    for (const CAddress end = ip + maxLength; ip < end; ip += instr.length)
+    {
+        if (ZYAN_FAILED(ZydisDecoderDecodeFull(&decoder, ip, ZYDIS_MAX_INSTRUCTION_LENGTH, &instr, operands)))
+            return {};
+
+        if (instr.mnemonic == ZYDIS_MNEMONIC_RET || instr.mnemonic == ZYDIS_MNEMONIC_INT3)
+            return {};
+
+        if (instr.mnemonic == ZYDIS_MNEMONIC_MOV && instr.operand_width == 64 &&
+            operands[0].type == ZYDIS_OPERAND_TYPE_MEMORY && operands[0].mem.base == ZYDIS_REGISTER_RIP &&
+            operands[1].type == ZYDIS_OPERAND_TYPE_REGISTER)
+            return ip + instr.length + instr.raw.disp.value;
+    }
+
+    return {};
+}
+
+CAddress CModule::FindLazySingleton(CAddress vtable) const
+{
+    ZydisDecoder decoder{};
+    if (ZYAN_FAILED(ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64)))
+        return {};
+
+    // every inlined getter constructs the object (lea reg, [rip+vtable]) and then
+    // publishes it (mov [rip+global], reg), so the construction sites vote for the global
+    plg::flat_hash_map<uintptr_t, size_t> votes{};
+    size_t total = 0;
+    for (const auto& ref : GetReferenceRange(vtable))
+    {
+        if (auto global = FindGlobalStore(decoder, ref.source_ip, 0x100))
+        {
+            ++votes[global];
+            ++total;
+        }
+    }
+
+    for (const auto& [global, count] : votes)
+    {
+        if (count * 2 > total)
+            return global;
+    }
+
+    return {};
+}
+
 CAddress CModule::FindInterface(std::string_view name) const
 {
 	if (!m_createInterface)
@@ -255,6 +353,22 @@ void CModule::LoopVFunctions(std::string_view vtable_name, const std::function<b
 static constexpr std::string_view class_prefix  = "class ";
 static constexpr std::string_view struct_prefix = "struct ";
 
+static bool IsClassName(std::string_view demangled_name, std::string_view name)
+{
+    if (demangled_name == name)
+        return true;
+
+#ifdef PLATFORM_WINDOWS
+    for (auto prefix : {class_prefix, struct_prefix})
+    {
+        if (demangled_name.starts_with(prefix) && demangled_name.substr(prefix.size()) == name)
+            return true;
+    }
+#endif
+
+    return false;
+}
+
 CAddress CModule::GetVirtualTableByName(std::string_view name, bool is_raw_name) const
 {
 	{
@@ -313,6 +427,19 @@ CAddress CModule::GetVirtualTableByName(std::string_view name, bool is_raw_name)
     return address;
 }
 
+std::vector<RunTimeVTableInfo> CModule::GetVirtualTablesByName(std::string_view name) const
+{
+    std::vector<RunTimeVTableInfo> result{};
+
+    for (const auto& vtable : m_vtables)
+    {
+        if (IsClassName(vtable->demangled_name, name))
+            result.emplace_back(vtable->demangled_name, vtable->vtable_address, vtable->offset);
+    }
+
+    return result;
+}
+
 std::vector<RunTimeVTableInfo> CModule::FindVtablePartial(std::string_view vtable_name) const
 {
     std::vector<RunTimeVTableInfo> result{};
@@ -361,24 +488,8 @@ CAddress CModule::GetTypeInfoFromName(std::string_view name) const
 {
     for (const auto& vtable : m_vtables)
     {
-        std::string_view demangled_name = vtable->demangled_name;
-
-        if (demangled_name == name)
+        if (IsClassName(vtable->demangled_name, name))
             return vtable->type_info;
-
-#ifdef PLATFORM_WINDOWS
-        if (demangled_name.starts_with(class_prefix))
-        {
-            if (demangled_name.substr(class_prefix.size()) == name)
-                return vtable->type_info;
-        }
-
-        if (demangled_name.starts_with(struct_prefix))
-        {
-            if (demangled_name.substr(struct_prefix.size()) == name)
-                return vtable->type_info;
-        }
-#endif
     }
 
     return {};

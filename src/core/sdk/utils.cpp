@@ -59,7 +59,7 @@ CBaseEntity* utils::CreateBeam(const Vector& from, const Vector& to, Color color
 Result<CAddress> utils::QueryInterface(std::string_view library, std::string_view name) {
 	auto& provider = g_GameConfigManager.GetModuleProvider();
 	auto module = provider.GetModule(library);
-	if (!module) {
+	if (!module || !module->IsValid()) {
 		return MakeError("Module not found: \"{}\"", library);
 	}
 	auto interface = module->FindInterface(name);
@@ -132,7 +132,7 @@ CPlayerSlot utils::GetEntityPlayerSlot(CBaseEntity* entity) {
 }
 
 bool utils::IsPlayerSlot(CPlayerSlot slot) {
-	return slot >= 0 && slot < gpGlobals->maxClients;
+	return gpGlobals && slot >= 0 && slot < gpGlobals->maxClients;
 }
 
 CUtlClientVector* utils::GetClientList() {

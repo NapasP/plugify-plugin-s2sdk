@@ -1,5 +1,244 @@
 # Changelog
 
+## [3.5.2](https://github.com/untrustedmodders/plugify-plugin-s2sdk/compare/v3.5.1...v3.5.2) (2026-11-26)
+
+
+### Bug Fixes
+
+* find the item system global instead of its instance ([e8a563e](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/e8a563e48cd26c744c89388d0197fd5f87fc2edf))
+* **hooks:** match the Windows CreateFakeClient ABI ([6d3efc1](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/6d3efc19d23a5884e4b3fb416c324ab18f965720))
+* set server language as default for translations ([6be0923](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/6be0923041b9868491662c1e161d150d28c2af85))
+
+## [3.5.1](https://github.com/untrustedmodders/plugify-plugin-s2sdk/compare/v3.5.0...v3.5.1) (2026-11-24)
+
+
+### Bug Fixes
+
+* allocate glove attributes zeroed instead of constructing CNetworkVarChainer ([ed64b9f](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/ed64b9fc1cd7d5cc38bd8e01b82eeece6622ade2))
+
+## [3.5.0](https://github.com/untrustedmodders/plugify-plugin-s2sdk/compare/v3.4.3...v3.5.0) (2026-11-24)
+
+
+### Features
+
+* add CModule::GetVirtualTablesByName ([dbc565b](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/dbc565bdadc1dfcc1f80a91272337427d77b08ce))
+* add GetSchemaFieldSize export ([a7d150f](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/a7d150fdc50e7e68edf8e3ff2e28082e5497f97c))
+* add GiveClientDefaultWearables export ([a82d613](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/a82d613967caa1a57e9fd5e89d0b1d238ab4861f))
+* add inventory api ([6d93d81](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/6d93d81ffbbc5eb8db3b93f35f0a523d2ac1d00a))
+* add loadout slot lookup, inventory update event and loadout change blocking ([ea801cc](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/ea801cc11460781979199aad1854b473beac5e51))
+* create own SO cache when GC sends no inventory ([bf5c1b8](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/bf5c1b805503de74142186eaba0a418685ef7adb))
+
+
+### Bug Fixes
+
+* check gpGlobals before validating player slots ([98d8459](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/98d8459b6b5686bd1bef60167c6ed0e305de37fa))
+* crash on reload related to freed decorated names ([9d17a61](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/9d17a615d65e4e3e3b7e92dcda477a319be0109e))
+* do not notify non-entity schema classes without a chain ([55eeec8](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/55eeec88af50aee1d1fbd85c61c049db528f342f))
+* drop the extra addon reconnect on join and map change ([1465d72](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/1465d720e4bd947169292b4d3afe38fc3857b1f9))
+* **gamedata:** disambiguate windows remove item signature ([fa72bff](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/fa72bff4a36f247297d31f27567be0393cce7b95))
+* guard vscript calls while the script vm is not set ([f26cba9](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/f26cba9260dc377e7f8d1a2e3571f9deec58a204))
+* inventory loadout hook re-entrancy, schema map lookups and review cleanups ([d13a537](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/d13a537d9d6d68987a303f3fcbb114f3b6c1e1d5))
+* member calls on MSVC ([8c7322a](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/8c7322a9cd793f7321372577e4dac655995230bc))
+* notify CEconItemView fields through its NetworkVar wrapper ([9d8fc39](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/9d8fc39bdfe5b77635fbba9cb3839c15cb25a85a))
+* pass template arguments to CallMember in vscript bindings ([3dab993](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/3dab9934c356bdb112892786e475515c10d3fd60))
+* refactor member and virtual call ([04623f9](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/04623f9fa356a1717fa7838d60692123c1b81c6c))
+* remove call macro ([0cbd133](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/0cbd133aa250cf1001455d3129779bb95016c473))
+* restore inventories on unload and take game rules from terminate round args ([239eccb](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/239eccb83fe15e901a0825d79d7bc977573f3546))
+* retry missing vscript bindings instead of caching them ([872bc0e](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/872bc0e760c975edc21c6d1d39d12e72596e98e3))
+* unmount addons by their mounted path and reconnect once to apply overriding addon files ([f50c098](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/f50c09800bc331816d74fd95e2e4b5bfea289586))
+* update sdk ([214e10e](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/214e10e5504e2fc1ade40486d309933dc5489ec6))
+* update sourcesdk for the ISource2Server vtable change ([fb14616](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/fb14616ee8696f5ed05d73722da3597eb08f94f4))
+
+## [3.4.3](https://github.com/untrustedmodders/plugify-plugin-s2sdk/compare/v3.4.2...v3.4.3) (2026-11-12)
+
+
+### Bug Fixes
+
+* FireOutputInternal delay argument order and hammer id storage, fixes [#161](https://github.com/untrustedmodders/plugify-plugin-s2sdk/issues/161) ([3da92c4](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/3da92c4f71f90c79f7711e3717886cf305dfae4d))
+* update sdk ([e0215b9](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/e0215b904ba44634284fcd1e9c55f617d59618b7))
+
+## [3.4.2](https://github.com/untrustedmodders/plugify-plugin-s2sdk/compare/v3.4.1...v3.4.2) (2026-11-12)
+
+
+### Bug Fixes
+
+* update sdk ([d157aa4](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/d157aa4433193291f995c8e0306f04948d0abe92))
+
+## [3.4.1](https://github.com/untrustedmodders/plugify-plugin-s2sdk/compare/v3.4.0...v3.4.1) (2026-11-11)
+
+
+### Bug Fixes
+
+* update vote counts after each vote cast ([3ffb296](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/3ffb296c881f797422307ebe0563979188cd0910))
+
+## [3.4.0](https://github.com/untrustedmodders/plugify-plugin-s2sdk/compare/v3.3.1...v3.4.0) (2026-11-10)
+
+
+### Features
+
+* add array schema methods ([ec2ad8b](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/ec2ad8b98c8cd85162d94a36b29b7ad767163f63))
+* add SendVoiceData to send Opus voice to clients ([18910ae](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/18910aed7f744bb551430541f7f7a468f8d49c61))
+* add voice speaking listeners and HookClientVoiceData ([79082da](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/79082da18fef33ed1cda16e73520b6e11ecf68d6))
+* store configs as &lt;plugin&gt;.*.jsonc in per-plugin folders ([baffb39](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/baffb399f8a09d0eb85173e24dc6a232911600cc))
+
+
+### Bug Fixes
+
+* add uint64 values in PbAddUInt64 with AddUInt64 ([b7f0e22](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/b7f0e220911369557d3e2782c2ff660905b16efa))
+* build issue ([2cce5d9](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/2cce5d94ad81dd92c806eacd555a3d2558ea2c0c))
+* build issue (2) ([76eac99](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/76eac99cd6bfe8a888d0642e8d3b87267a677201))
+* check net channel in GetClientTime and GetClientLatency ([4391146](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/4391146bb6950b57ec8e3f87081b0166ac12cf27))
+* pass entity handles to EntityIO script functions as ehandle ([6a96f95](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/6a96f95620cd6db26844a1cdc54ef74cef48b2d0))
+* re-register removed commands and skip callback on failed add ([12112dd](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/12112dd0baf2db0fd8f7d505f68b5f65a95ff211))
+* read manifest version from version.txt on every configure ([e85d6ef](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/e85d6ef86d31dab390cc2e86d1020fabd2c86ca0))
+* remove model and body exports whose script functions the game no longer has ([6a3b5c3](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/6a3b5c367b246e1e122ca3d95c4f7f4f2dcc0aaa))
+* rename CCheckTransmitInfo wrapper methods to match exports ([1d6abb3](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/1d6abb352c12fe7b0e691795072c9ec5e50721ee))
+* reuse gameconfig only for the same set of paths ([eac0932](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/eac0932281bba4bb3281178be2225fcf769d5ecc))
+* run ServerCommandEx commands right away and return their own output ([cd87ec7](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/cd87ec771718bd2a8d2fc2135ced4bfca1a8f7e4))
+* track existing convars in CreateConVar so change hooks work ([258bb08](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/258bb0893c28a2ce71394e3a4494d19dc4d88648))
+* zero-extend unsigned schema values and check array element types ([ed22e6f](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/ed22e6f710136ac3c843988e658ef1921ae9ccab))
+
+## [3.3.1](https://github.com/untrustedmodders/plugify-plugin-s2sdk/compare/v3.3.0...v3.3.1) (2026-11-07)
+
+
+### Bug Fixes
+
+* add load, save and iteration methods for KeyValues ([3f680d3](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/3f680d3391cc716eb3110c971c96c63ee90034dc))
+* add remove, copy, escape and export methods for KeyValues ([edc848d](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/edc848d4b5f016ddc5eaf63075b7665fb9ef2b91))
+
+## [3.3.0](https://github.com/untrustedmodders/plugify-plugin-s2sdk/compare/v3.2.0...v3.3.0) (2026-11-06)
+
+
+### Features
+
+* add chat flags and listen overrides for clients ([6dcfb22](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/6dcfb22b6f50c2bbad4f183cc6e8c31cbfee8f60))
+* add HookSendNetMessage to block net messages ([c8ff7ec](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/c8ff7ec5dd91a42537046944d08cb3b8593a4976))
+* add voice flags and listen overrides for clients ([3c2ceca](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/3c2ceca97117e47f9eaf8ee569b8cdf878c36446))
+
+
+### Bug Fixes
+
+* remove deleted point_script from scripts list ([d94ded9](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/d94ded942895e08df9d1b172dc0f2c9c8aea68f2))
+* restore console cleaner ([08d4caa](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/08d4caaf58d049b7fffaede24c2ff3b6aa1d3535))
+
+## [3.2.0](https://github.com/untrustedmodders/plugify-plugin-s2sdk/compare/v3.1.1...v3.2.0) (2026-11-06)
+
+
+### Features
+
+* expose debug overlay helper functions in the API ([4e15a3a](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/4e15a3a9f0b83091ef50f7e0117e2ffd5f77b5dd))
+* expose listener priorities through On*_Register2 in the manifest ([026816f](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/026816fe56a206375ec4e9324591bcc546cfdc47))
+* track client sessions across map changes ([640fa0d](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/640fa0da73d4297cc32772b5d087b3a1c27a24f2))
+
+
+### Bug Fixes
+
+* allow clearing the entity owner ([7de8d55](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/7de8d558ae7e665d18e5d30089b726644e79916b))
+* avoid DestroyDamageInfo double release in damage exports ([3a49391](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/3a49391baca3e85a726e3f03936ce876940472c3))
+* bind RandomFlt to the RandomFloatWrapper script function ([71a931e](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/71a931ef85448685b77d43e42c6df1ca5a05744c))
+* check admin command access with a Steam-validated SteamID ([33a0ce7](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/33a0ce7335cd848b72e72837541f87e5e6f9cd1d))
+* check nested message type in protobuf vector and color accessors ([350f6d7](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/350f6d753724ea0d4982e87f1aeeee0a974b759e))
+* collect vote recipients from all slots ([13ca8e6](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/13ca8e6a35d656ebfa92a594f28d6d4704f852fe))
+* connect entity and client outputs through a redirect to self ([c5832a5](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/c5832a509ef1ef3d46a87b5399aeaba226b536e2))
+* create a child key in Kv1CreateKey instead of a peer ([10b1736](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/10b17364b4dd1eab0494244036d3181a9f5c1008))
+* declare bool return of HookConVarChange and UnhookConVarChange in the manifest ([8597322](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/8597322b0d5d0259a7fda69dc24d4a4385415a69))
+* declare m_iTeamNum as uint8 to match the schema ([2c19148](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/2c191483c4fe2f79a7cde6a5727d1367001e2360))
+* expire client addon cache on connect ([23290f7](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/23290f7f34f56a043cafed5d33bff2edac59aa77))
+* handle unknown modules in QueryInterface ([adf5da2](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/adf5da2d6a6358328836de553a4a27d5201c1fae))
+* hide private addons from the server info message ([f63c9bb](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/f63c9bbae703329e331f663cf7c4cc330db753c5))
+* ignore server-only entities in SetTransmitInfoEntity ([d1cb409](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/d1cb409509ffb5360daf29109f5fe53ee303230c))
+* keep other event hooks when unhooking one mode ([9844f9b](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/9844f9b3177e11ddf6f4f12a4e055af84bb58422))
+* keep output hook lists per call and honor Stop in entity output hooks ([64081f7](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/64081f7bfd0c4af5c06f62047f836cf3089b9a55))
+* log the addon list once per connection ([4330e9e](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/4330e9ed27c481ae8f48af93b3ca06f546c09fd5))
+* match game ABI in angle and vector script bindings ([90f04d2](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/90f04d2eec76a44d03600e9a347a1b26098cd97a))
+* match game ABI in the remaining vector script bindings ([5520916](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/5520916e4f67ac809935a1f50914ee5939e02e12))
+* pass attachment name in follow merge exports ([9257c8c](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/9257c8c76788bd5be3058694a41c1fb7e994274f))
+* pass the expected keys to TraceHull and default trace outputs ([d74f424](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/d74f424dd5dc6ce8b3922cb7fc6f7f5db307509e))
+* print the no-access message once per command ([e748c1d](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/e748c1d8465db946f83d7aa984ccae9307f1d489))
+* raise addon connection timeout and add it to the config ([5033c44](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/5033c4446ce69d9c5f0280ab053921316e065a0b))
+* read and set the full recipient mask ([5962b4e](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/5962b4ea204fb7f15df676cfee693675295d9227))
+* remove extra string argument from FindInSphere ([338cde5](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/338cde5069e68c4faf616bb498ac768a7ca9dd79))
+* remove padding in Player ([bbb5f52](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/bbb5f52526b8192f22dc30a72295d5f6eab2e7bd))
+* remove unimplemented user flag exports ([fffca49](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/fffca4918a9f56d247473ff5106defdc1e49bc4f))
+* return m_name from GetEntityName instead of the global name ([42e0c0e](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/42e0c0e8a7a5038947859f10b8da5b50e4ade3f4))
+* return null when creating an unknown user message ([7cdd2f5](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/7cdd2f5e27769e74f0698b7b6656fbfa87b72e06))
+* return render color by value ([c0c907b](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/c0c907bcdd85fd4227c40c5794476d888ae4ae63))
+* return zero latency for bots ([0867caf](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/0867caff3ea93dd64083ab32e1fb5f80159ca51f))
+* save KeyValues3 into text buffers ([c49e5c6](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/c49e5c6f19e71c2acf947799ff7ff569150a837f))
+* skip OnClientFullyConnect for SourceTV spectators ([859c498](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/859c4988f6ce2bd8538d3d814a86f6971941f987))
+* skip post event hooks when an event is blocked in pre ([4f08641](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/4f0864145e7877e9e91312ff81877c672ddf0ef6))
+* strip the full chat trigger and leading spaces from commands ([85d84a6](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/85d84a60a8fc96392f0a8f155d7a7cd742fc55a4))
+* update zombie_mod to the current API ([40545c2](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/40545c25bd16d0cfbbf15c7c7cf20e4cf78e21ef))
+* use targetname key when spawning point_script ([a0657c0](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/a0657c0c715232e190899aea92bab06132b60678))
+* vscript debug ([0836db8](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/0836db8e09ab237de317b3bca5b09c04efc00d3b))
+
+## [3.1.1](https://github.com/untrustedmodders/plugify-plugin-s2sdk/compare/v3.1.0...v3.1.1) (2026-11-02)
+
+
+### Bug Fixes
+
+* replace Cyrillic letter in schema mismatch warning ([3e6ac10](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/3e6ac10b5ad3dedce9cfc163f2cc9ab5be69cc5d))
+* skip size check for schema wrappers and chain entity ([4aef9d9](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/4aef9d977354f29554cb172429723ed380604cd6))
+
+## [3.1.0](https://github.com/untrustedmodders/plugify-plugin-s2sdk/compare/v3.0.6...v3.1.0) (2026-11-02)
+
+
+### Features
+
+* add private addons and addon exports ([a909889](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/a909889afbc102633866557e1178f32202988fce))
+
+
+### Bug Fixes
+
+* bind `CNetworkGameServer` hooks to object lifecycle ([9571269](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/9571269b86f601f14b37b16b4f6bb506cccc9773))
+
+## [3.0.6](https://github.com/untrustedmodders/plugify-plugin-s2sdk/compare/v3.0.5...v3.0.6) (2026-10-30)
+
+
+### Bug Fixes
+
+* skip configs without the key in GetGameConfig*All ([3ef0ca6](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/3ef0ca6b562822430f1f0d6f21176acc20830486))
+
+## [3.0.5](https://github.com/untrustedmodders/plugify-plugin-s2sdk/compare/v3.0.4...v3.0.5) (2026-10-29)
+
+
+### Bug Fixes
+
+* change invalid ids to 0 for easy default initialization ([bc47906](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/bc479063e131be11495c0e0905b64472c6bfd206))
+* port MultiAddonManager fixes from the metamod version ([#150](https://github.com/untrustedmodders/plugify-plugin-s2sdk/issues/150)) ([b47440c](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/b47440cde1e02e9b82a796002515e34d36d4f3db))
+* prevent recursion with no delay ([b170110](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/b17011002cf64396030c785f0f3327cf1b9f2d9e))
+
+## [3.0.4](https://github.com/untrustedmodders/plugify-plugin-s2sdk/compare/v3.0.3...v3.0.4) (2026-10-25)
+
+
+### Bug Fixes
+
+* bump version polyhook and configs ([7adef37](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/7adef37b5124663cc5b6d44c331a6526592a6781))
+* **vscript:** declare field bindings for debugger ([9a4548d](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/9a4548d060cd5b3756efb513ccf957157784ff05))
+
+## [3.0.3](https://github.com/untrustedmodders/plugify-plugin-s2sdk/compare/v3.0.2...v3.0.3) (2026-10-25)
+
+
+### Bug Fixes
+
+* call vscript members through member pointers and guard missing bindings ([65ab703](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/65ab7038b3c8f80079db40843d475d7ac1890107))
+* close dlopen handles so libraries can unload on reload ([874721c](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/874721c7dade4163e97869530ca37c98066848bd))
+* don't cache missing vscript bindings ([40feb9c](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/40feb9c1bdac9e0d0f3dbe6264a16be9ec085778))
+* keep the workshop map when reloading mid-map ([fe4c028](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/fe4c028796446120aed0654dac330e0c63afc664))
+* load multi_addon_manager config on plugin start ([f03111c](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/f03111c73a94fd3ef503931f7b5139e2ec9ee2ad))
+* read extra addon convars on plugin start ([4fa0ccf](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/4fa0ccfcb526e956d80119a2d798e85b943c0ba1))
+* reload the current map when plugins are loaded mid-map ([f1307e6](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/f1307e6934fd857e2bfedde3b9173fee050b4a89))
+* remove game event listener on plugin unload ([9f417cc](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/9f417cc7add08ab1c5ef06cd39749f7e97b39ca5))
+* skip UpdatePlayers when Steam API is not available ([25a3f3e](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/25a3f3ecea366c2bbfa9678301b77c8fb45aa6a3))
+* unregister convars on plugin unload ([8d22b59](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/8d22b59527b460c42a256870207809105ab1e184))
+
+## [3.0.2](https://github.com/untrustedmodders/plugify-plugin-s2sdk/compare/v3.0.1...v3.0.2) (2026-10-23)
+
+
+### Bug Fixes
+
+* update sourcesdk for 1.41.9.2 ([17c98de](https://github.com/untrustedmodders/plugify-plugin-s2sdk/commit/17c98de818c6265169f9bef6a195a6a5a2f6742a))
+
 ## [3.0.1](https://github.com/untrustedmodders/plugify-plugin-s2sdk/compare/v3.0.0...v3.0.1) (2026-10-23)
 
 

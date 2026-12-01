@@ -2,6 +2,7 @@
 
 #include "core/listener_manager.hpp"
 #include <core/sdk/entity/cgamerules.h>
+#include <cstrike15/cstrike15_item_constants.h>
 
 class UserMessage;
 
@@ -11,13 +12,19 @@ using Manager = ListenerManager<Name, Func>;
 #define LISTENER_LIST(X) \
 	X(ClientConnect, ENetworkDisconnectionReason, const plg::string& playerName, const plg::string& address, uint64 steamID) \
 	X(ClientConnected, void, int playerSlot) \
+	X(ClientSessionStart, void, int playerSlot) \
 	X(ClientPutInServer, void, int playerSlot) \
 	X(ClientDisconnect, void, int playerSlot, ENetworkDisconnectionReason reason) \
+	X(ClientSessionEnd, void, int playerSlot, ENetworkDisconnectionReason reason) \
 	X(ClientActive, void, int playerSlot, bool loadGame) \
 	X(ClientSignonStateChanged, void, int playerSlot, SignonState_t state, int spawnCount) \
 	X(ClientFullyConnect, void, int playerSlot) \
 	X(ClientSettingsChanged, void, int playerSlot) \
 	X(ClientAuthenticated, void, int playerSlot, uint64 steamID) \
+	X(ClientInventoryLoaded, void, int playerSlot) \
+	X(ClientLoadoutChanged, ResultType, int playerSlot, CSTeam team, loadout_slot_t loadoutSlot) \
+	X(ClientGiveNamedItem, uint64, int playerSlot, const plg::string& itemName) \
+	X(ClientGiveNamedItemPost, void, int playerSlot, int entityHandle) \
 	X(RoundTerminated, void, float delay, CRoundEndReason reason) \
 	X(EntityCreated, void, int entityHandle) \
 	X(EntitySpawned, void, int entityHandle) \
@@ -34,6 +41,8 @@ using Manager = ListenerManager<Name, Func>;
 	X(GameFrame, void, bool simulating, bool firstTick, bool lastTick) \
 	X(UpdateWhenNotInGame, void, float frameTime) \
 	X(PreWorldUpdate, void, bool simulating) \
+	X(ClientSpeakingStart, void, int playerSlot) \
+	X(ClientSpeakingEnd, void, int playerSlot) \
 	X(SendNetMessage, void, int playerSlot, UserMessage* message) \
 	X(SerializeMessage, void, UserMessage* message) \
 

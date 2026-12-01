@@ -1,3 +1,5 @@
+#include <bit>
+
 #include <core/sdk/cvars.hpp>
 #include <core/sdk/entity/cgamerules.h>
 #include <core/sdk/entity/cteam.h>
@@ -8,6 +10,7 @@
 #include <igameevents.h>
 #include <iserver.h>
 #include <netmessages.h>
+#include <usermessages.pb.h>
 #include <networksystem/inetworksystem.h>
 #include <steam_gameserver.h>
 #include <vscript/ccscript.h>
@@ -21,6 +24,7 @@
 #include "event_listener.hpp"
 #include "event_manager.hpp"
 #include "hook_manager.hpp"
+#include "inventory.hpp"
 #include "listeners.hpp"
 #include "menu/menu_manager.hpp"
 #include "multi_addon_manager.hpp"
@@ -44,6 +48,33 @@ namespace {
 GAME_EVENT_F(round_start) {
 	g_PanoramaVoteHandler.Init();
 	g_TransmitManager.RoundStart();
+}
+
+polyhook::ResultType Hook_LogDirect(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
+	// CLoggingSystem* loggingSystem, LoggingChannelID_t channel, LoggingSeverity_t severity, const void* context, const char* message, va_list* args
+	auto message = polyhook::GetArgument<const char*>(params, 4);
+	auto args = polyhook::GetArgument<va_list*>(params, 5);
+
+	bool matched;
+	if (args) {
+		char buffer[MAX_LOGGING_MESSAGE_LENGTH];
+		// The original function still has to read the arguments
+		va_list copy;
+		va_copy(copy, *args);
+		V_vsnprintf(buffer, sizeof(buffer), message, copy);
+		va_end(copy);
+
+		matched = g_pCoreConfig->IsRegexMatch(buffer);
+	} else {
+		matched = g_pCoreConfig->IsRegexMatch(message);
+	}
+
+	if (matched) {
+		polyhook::SetReturn<int>(ret, LR_CONTINUE);
+		return polyhook::ResultType::Supercede;
+	}
+
+	return polyhook::ResultType::Ignored;
 }
 
 polyhook::ResultType Hook_StartupServer(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
@@ -252,11 +283,21 @@ polyhook::ResultType Hook_ClientActive(polyhook::HookHandle hook, polyhook::Para
 
 	plg::print(LS_DETAILED, "[OnClientActive] = {}, {}, {}\n", slot, name, steamID64);
 
-#if defined (CS2)
-	g_MultiAddonManager.OnClientActive(slot, bLoadGame, name, steamID64);
-#endif
 	g_PlayerManager.OnClientActive(slot, bLoadGame);
+	g_MultiAddonManager.OnClientActive(slot, steamID64);
 	return polyhook::ResultType::Ignored;
+}
+
+void OnClientDisconnect(CPlayerSlot slot, ENetworkDisconnectionReason reason) {
+#if defined (CS2)
+	auto inv = inventory::Get(slot);
+#endif
+	g_PlayerManager.OnClientDisconnect(slot, reason);
+	g_PanoramaVoteHandler.RemovePlayerFromVote(slot);
+	g_MenuManager.OnClientDisconnect(slot);
+#if defined (CS2)
+	inventory::DropOwnCache(inv);
+#endif
 }
 
 polyhook::ResultType Hook_PerformDisconnection(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
@@ -276,14 +317,52 @@ polyhook::ResultType Hook_PerformDisconnection(polyhook::HookHandle hook, polyho
 
 #if defined (CS2)
 	if (!client->IsFakeClient()) {
-		g_MultiAddonManager.OnClientDisconnect(slot, name, steamID64, networkID);
+		g_MultiAddonManager.OnClientDisconnect(slot, name, steamID64, networkID, reason);
 	}
 #endif
-	g_PlayerManager.OnClientDisconnect(slot, reason);
+	Player* player = g_PlayerManager.FindSession(client);
+	if (player == nullptr) {
+		return polyhook::ResultType::Ignored;
+	}
 
+	// ClientDisconnect already handled a player who leaves while loading the next map
+	if (player->IsOnMap()) {
+		OnClientDisconnect(slot, reason);
+	}
+
+	g_PlayerManager.OnClientSessionEnd(slot, reason);
 	g_PlayerManager.OnClientDisconnected(slot);
-	g_PanoramaVoteHandler.RemovePlayerFromVote(slot);
-	g_MenuManager.OnClientDisconnect(slot);
+
+	return polyhook::ResultType::Ignored;
+}
+
+polyhook::ResultType Hook_ClientDisconnect(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
+	// CPlayerSlot slot, ENetworkDisconnectionReason reason, const char* name, uint64 xuid, const char* networkID
+	CPlayerSlot slot = polyhook::GetArgument<int>(params, 1);
+	auto reason = (ENetworkDisconnectionReason) polyhook::GetArgument<int>(params, 2);
+	auto xuid = polyhook::GetArgument<uint64_t>(params, 4);
+
+	// PerformDisconnection already handled and reset a player who really left.
+	// On a map change the engine only calls this, and the player stays on the server.
+	Player* player = g_PlayerManager.ToPlayer(slot);
+	if (player == nullptr || !player->IsOnMap() || player->GetSteamId().ConvertToUint64() != xuid) {
+		return polyhook::ResultType::Ignored;
+	}
+
+	plg::print(LS_DETAILED, "[ClientDisconnect] = {}, {}, {}\n", slot.Get(), static_cast<int>(reason), xuid);
+
+	OnClientDisconnect(slot, reason);
+
+	return polyhook::ResultType::Ignored;
+}
+
+polyhook::ResultType Hook_Reactivate(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
+	// CServerSideClientBase* client, CPlayerSlot slot
+	auto client = polyhook::GetArgument<CServerSideClientBase*>(params, 0);
+
+	plg::print(LS_DETAILED, "[Reactivate] = {}, {}\n", client->GetClientName(), client->GetPlayerSlot().Get());
+
+	g_PlayerManager.OnClientReactivate(client);
 
 	return polyhook::ResultType::Ignored;
 }
@@ -297,7 +376,7 @@ polyhook::ResultType Hook_ClientPutInServer(polyhook::HookHandle hook, polyhook:
 
 	plg::print(LS_DETAILED, "[ClientPutInServer] = {}, {}, {}, {}\n", slot, name, conType, steamID64);
 
-	g_PlayerManager.OnClientPutInServer(slot, name);
+	g_PlayerManager.OnClientPutInServer(slot, name, steamID64);
 	return polyhook::ResultType::Ignored;
 }
 
@@ -308,16 +387,6 @@ polyhook::ResultType Hook_ClientSettingsChanged(polyhook::HookHandle hook, polyh
 	plg::print(LS_DETAILED, "[ClientSettingsChanged] = {}\n", slot);
 
 	g_ClientSettingsChangedListenerManager(slot);
-	return polyhook::ResultType::Ignored;
-}
-
-polyhook::ResultType Hook_ClientFullyConnect(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
-	// CPlayerSlot slot
-	auto slot = polyhook::GetArgument<int>(params, 1);
-
-	plg::print(LS_DETAILED, "[ClientFullyConnect] = {}\n", slot);
-
-	g_ClientFullyConnectListenerManager(slot);
 	return polyhook::ResultType::Ignored;
 }
 
@@ -374,6 +443,21 @@ polyhook::ResultType Hook_ClientCommand(polyhook::HookHandle hook, polyhook::Par
 	return polyhook::ResultType::Ignored;
 }
 
+void OnSteamAPIActivated(bool reloadMap = true) {
+	g_pSteam = SteamGameServer();
+	g_pSteamUGC = SteamGameServerUGC();
+
+	if (!g_pSteam || !g_pSteamUGC) {
+		plg::print(LS_WARNING, "StramAPI could not be initialized!\n");
+		return;
+	}
+
+	g_PlayerManager.OnSteamAPIActivated();
+#if defined (CS2)
+	g_MultiAddonManager.OnSteamAPIActivated(reloadMap);
+#endif
+}
+
 polyhook::ResultType Hook_GameServerSteamAPIActivated(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
 	// This is only intended for dedicated servers
 	if (!g_pEngineServer->IsDedicatedServer())
@@ -381,18 +465,7 @@ polyhook::ResultType Hook_GameServerSteamAPIActivated(polyhook::HookHandle hook,
 
 	plg::print(LS_DETAILED, "[GameServerSteamAPIActivated]\n");
 
-	g_pSteam = SteamGameServer();
-	g_pSteamUGC = SteamGameServerUGC();
-
-	if (!g_pSteam || !g_pSteamUGC) {
-		plg::print(LS_WARNING, "StramAPI could not be initialized!\n");
-		return polyhook::ResultType::Ignored;
-	}
-
-	g_PlayerManager.OnSteamAPIActivated();
-#if defined (CS2)
-	g_MultiAddonManager.OnSteamAPIActivated();
-#endif
+	OnSteamAPIActivated();
 
 	//g_GameServerSteamAPIActivatedListenerManager();
 	return polyhook::ResultType::Ignored;
@@ -402,9 +475,6 @@ polyhook::ResultType Hook_GameServerSteamAPIDeactivated(polyhook::HookHandle hoo
 	plg::print(LS_DETAILED, "[GameServerSteamAPIDeactivated]\n");
 
 	g_PlayerManager.OnSteamAPIDeactivated();
-#if defined (CS2)
-	g_MultiAddonManager.OnSteamAPIDeactivated();
-#endif
 
 	//g_GameServerSteamAPIDeactivatedListenerManager();
 	return polyhook::ResultType::Ignored;
@@ -430,14 +500,14 @@ polyhook::ResultType Hook_PreWorldUpdate(polyhook::HookHandle hook, polyhook::Pa
 }
 
 polyhook::ResultType Hook_FireOutputInternal(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
-	// CEntityIOOutput* const self, CEntityInstance* activator, CEntityInstance* caller, const CPulseArgumentPack* args, const CPulseInputParamMap* paramMap, const CVariant* value, float delay
+	// CEntityIOOutput* const self, CEntityInstance* activator, CEntityInstance* caller, const CPulseArgumentPack* args, float delay, const CPulseInputParamMap* paramMap, const CVariant* value
 	auto self = polyhook::GetArgument<CEntityIOOutput* const>(params, 0);
 	auto activator = polyhook::GetArgument<CEntityInstance*>(params, 1);
 	auto caller = polyhook::GetArgument<CEntityInstance*>(params, 2);
 	//auto args = polyhook::GetArgument<const CPulseArgumentPack*>(params, 3);
-	//auto paramMap = polyhook::GetArgument<const CPulseInputParamMap*>(params, 4);
-	//auto value = polyhook::GetArgument<const CVariant* const>(params, 5);
-	auto delay = polyhook::GetArgument<float>(params, 6);
+	auto delay = polyhook::GetArgument<float>(params, 4);
+	//auto paramMap = polyhook::GetArgument<const CPulseInputParamMap*>(params, 5);
+	//auto value = polyhook::GetArgument<const CVariant* const>(params, 6);
 
 	ResultType result = type == polyhook::CallbackType::Post ?
 		g_EntityOutputManager.FireOutputInternal_Post(self, activator, caller, delay) :
@@ -452,12 +522,12 @@ polyhook::ResultType Hook_FireOutputInternal(polyhook::HookHandle hook, polyhook
 
 #if defined (CS2)
 polyhook::ResultType Hook_TerminateRound(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
-	//auto gameRules = polyhook::GetArgument<CCSGameRules*>(params, 0);
+	auto gameRules = polyhook::GetArgument<CBaseGameRules*>(params, 0);
 	auto delay = polyhook::GetArgument<float>(params, 1);
 	auto reason = static_cast<CRoundEndReason>(polyhook::GetArgument<uint32_t>(params, 2));
 
-	if (g_pCoreConfig->FixFlashAlertMessage) {
-		g_pGameRules->m_bGameRestart = false;
+	if (g_pCoreConfig->FixFlashAlertMessage && gameRules) {
+		gameRules->m_bGameRestart = false;
 	}
 
 	g_RoundTerminatedListenerManager(delay, reason);
@@ -522,15 +592,36 @@ polyhook::ResultType Hook_HostStateRequest(polyhook::HookHandle hook, polyhook::
 	return polyhook::ResultType::Ignored;
 }
 
+polyhook::ResultType Hook_SwitchToLoop(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
+#if defined (CS2)
+	// const char* pszLoopModeName, KeyValues* pkvLoopOptions, uint32 nId, const char* pszAddonName, bool
+	auto loopModeName = polyhook::GetArgument<const char*>(params, 1);
+
+	g_MultiAddonManager.OnSwitchToLoop(loopModeName);
+#endif
+
+	return polyhook::ResultType::Ignored;
+}
+
 polyhook::ResultType Hook_CreateFakeClient(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
-	// const char* netname -> CPlayerSlot
+#if PLATFORM_WINDOWS
+	// MSVC x64 passes this, caller-owned return storage, then netname.
+	auto name = polyhook::GetArgument<const char*>(params, 2);
+#else
 	auto name = polyhook::GetArgument<const char*>(params, 1);
+#endif
 
 	plg::print(LS_DETAILED, "[CreateFakeClient] = {}\n", name);
 
 	ENetworkDisconnectionReason reason = g_PlayerManager.OnClientConnect(name, g_pNetworkSystem->GetLocalAdr().ToString(true), 0);
 	if (reason != NETWORK_DISCONNECT_INVALID) {
+#if PLATFORM_WINDOWS
+		auto slot = polyhook::GetArgument<CPlayerSlot*>(params, 1);
+		*slot = INVALID_PLAYER_SLOT;
+		polyhook::SetReturn<CPlayerSlot*>(ret, slot);
+#else
 		polyhook::SetReturn<int>(ret, INVALID_PLAYER_SLOT_INDEX);
+#endif
 		return polyhook::ResultType::Supercede;
 	}
 
@@ -550,7 +641,7 @@ polyhook::ResultType Hook_OnClientConnected(polyhook::HookHandle hook, polyhook:
 
 #if defined (CS2)
 	if (!fakePlayer) {
-		g_MultiAddonManager.OnClientConnect(slot, name, xuid, address);
+		g_MultiAddonManager.OnClientConnect(xuid);
 	}
 #endif
 	g_PlayerManager.OnClientConnected(slot, xuid);
@@ -558,6 +649,17 @@ polyhook::ResultType Hook_OnClientConnected(polyhook::HookHandle hook, polyhook:
 	if (!fakePlayer) {
 		g_PlayerManager.QueryClientInfo(slot);
 	}
+
+	return polyhook::ResultType::Ignored;
+}
+
+polyhook::ResultType Hook_CanHLTVClientConnect(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
+#if defined (CS2)
+	// CPlayerSlot slot, const CSteamID& steamID, ENetworkDisconnectionReason* pReason
+	auto steamID = polyhook::GetArgument<const CSteamID*>(params, 2);
+
+	g_MultiAddonManager.OnClientConnect(steamID->ConvertToUint64());
+#endif
 
 	return polyhook::ResultType::Ignored;
 }
@@ -577,6 +679,11 @@ polyhook::ResultType Hook_ProcessSignonStateMsg(polyhook::HookHandle hook, polyh
 
 	plg::print(LS_DETAILED, "[ProcessSignonStateMsg] = {}, {}, msg: {}, {}\n", slot.Get(), SignonState_t_Name(state), SignonState_t_Name(msgState), spawnCount);
 
+	// ClientFullyConnect is not used: the engine also calls it for SourceTV spectators, with a slot of the HLTV server
+	if (msgState == SIGNONSTATE_FULL) {
+		g_ClientFullyConnectListenerManager(slot);
+	}
+
 	g_ClientSignonStateChangedListenerManager(slot, state, spawnCount);
 
 	return polyhook::ResultType::Ignored;
@@ -587,7 +694,11 @@ polyhook::ResultType Hook_ReplyConnection(polyhook::HookHandle hook, polyhook::P
 	auto server = polyhook::GetArgument<CNetworkGameServerBase*>(params, 0);
 	auto client = polyhook::GetArgument<CServerSideClient*>(params, 1);
 
-	type == polyhook::CallbackType::Post ? g_MultiAddonManager.OnReplyConnection_Post(server, client) : g_MultiAddonManager.OnReplyConnection(server, client);
+	if (type == polyhook::CallbackType::Post) {
+		g_MultiAddonManager.OnReplyConnection_Post(server, client);
+	} else if (g_MultiAddonManager.OnReplyConnection(server, client)) {
+		return polyhook::ResultType::Supercede;
+	}
 #endif
 
 	return polyhook::ResultType::Ignored;
@@ -599,6 +710,16 @@ polyhook::ResultType Hook_SendNetMessage(polyhook::HookHandle hook, polyhook::Pa
 	auto data = polyhook::GetArgument<CNetMessage*>(params, 1);
 	auto bufType = (NetChannelBufType_t) polyhook::GetArgument<int8_t>(params, 2);
 
+	if (auto* serializer = data->GetSerializerPB(); serializer && serializer->GetNetMessageInfo()->m_MessageId == UM_SayText2) {
+		auto* chat = static_cast<const CUserMessageSayText2*>(data->AsMessage());
+		auto receiver = g_PlayerManager.ToPlayer(client);
+		auto sender = g_PlayerManager.ToPlayer(CPlayerSlot(chat->entityindex() - 1));
+		if (receiver != nullptr && sender != nullptr && receiver->CanSeeChat(*sender) == false) {
+			polyhook::SetReturn<bool>(ret, true);
+			return polyhook::ResultType::Supercede;
+		}
+	}
+
 	if (client->IsFakeClient() || client->IsHLTV()) {
 		// Don't send messages to fake clients or replay clients
 		return polyhook::ResultType::Ignored;
@@ -606,10 +727,15 @@ polyhook::ResultType Hook_SendNetMessage(polyhook::HookHandle hook, polyhook::Pa
 
 	g_MultiAddonManager.OnSendNetMessage(client, data, bufType);
 
-	if (!g_SendNetMessageListenerManager.Empty()) {
+	if (g_UserMessageManager.HasSendNetMessageHooks() || !g_SendNetMessageListenerManager.Empty()) {
 		if (auto* msgSerializable = data->GetSerializerPB()) {
 			int playerSlot = client->GetPlayerSlot().Get();
 			UserMessage message(msgSerializable, data, 1ULL << playerSlot);
+			if (g_UserMessageManager.ExecuteSendNetMessageCallbacks(playerSlot, &message) >= ResultType::Handled) {
+				// A blocked message still counts as sent, the caller has no reason to treat it as a failure
+				polyhook::SetReturn<bool>(ret, true);
+				return polyhook::ResultType::Supercede;
+			}
 			g_SendNetMessageListenerManager(playerSlot, &message);
 		}
 	}
@@ -617,8 +743,24 @@ polyhook::ResultType Hook_SendNetMessage(polyhook::HookHandle hook, polyhook::Pa
 	return polyhook::ResultType::Ignored;
 }
 
+polyhook::ResultType Hook_SendNetMessage_HLTVClient(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
+#if defined (CS2)
+	auto client = polyhook::GetArgument<CServerSideClientBase*>(params, 0);
+	auto data = polyhook::GetArgument<CNetMessage*>(params, 1);
+	auto bufType = (NetChannelBufType_t) polyhook::GetArgument<int8_t>(params, 2);
+
+	g_MultiAddonManager.OnSendNetMessage(client, data, bufType);
+#endif
+	return polyhook::ResultType::Ignored;
+}
+
 polyhook::ResultType Hook_Serialize(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
 	auto data = polyhook::GetArgument<const CNetMessage*>(params, 2);
+#if defined (CS2)
+	if (data != nullptr) {
+		g_MultiAddonManager.OnSerializeMessage(data);
+	}
+#endif
 	if (data == nullptr || g_SerializeMessageListenerManager.Empty()) {
 		return polyhook::ResultType::Ignored;
 	}
@@ -649,7 +791,7 @@ polyhook::ResultType Hook_OnEntityCreated(polyhook::HookHandle hook, polyhook::P
 
 		g_pPointScript = static_cast<CBaseEntity*>(addresses::CreateEntityByName("point_script", -1));
 		g_pPointScript->DispatchSpawn({
-			{"target_name", "plugify_script"},
+			{"targetname", "plugify_script"},
 			/*{"cs_script", CS_SCRIPT_PATH}*/
 		});
 		static auto offset = GetOrLog(g_pGameConfig->GetOffset("CCSScript_EntityScript"));
@@ -665,11 +807,148 @@ polyhook::ResultType Hook_OnEntitySpawned(polyhook::HookHandle hook, polyhook::P
 	auto entity = polyhook::GetArgument<CBaseEntity*>(params, 1);
 	std::string_view name(entity->GetClassname());
 	if (name.ends_with("team_manager")) {
-		g_TeamManagers[entity->m_iTeamNum] = static_cast<CTeam *>(entity);
+		g_TeamManagers[static_cast<CSTeam>(*entity->m_iTeamNum)] = static_cast<CTeam *>(entity);
 	}
 	g_EntitySpawnedListenerManager(entity->GetRefEHandle().ToInt());
 	return polyhook::ResultType::Ignored;
 }
+
+// CBaseEntity::Spawn stores the hammerUniqueId keyvalue only in tools mode or for classes that enable it (props, doors, movers, point_template), store it for every entity
+polyhook::ResultType Hook_EntitySystemSpawn(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
+	static const EntityKeyId_t hammerUniqueIdKey = EntityKeyId_t::Make("hammerUniqueId");
+
+	auto num = polyhook::GetArgument<int>(params, 1);
+	auto infos = polyhook::GetArgument<const EntitySpawnInfo_t*>(params, 2);
+	for (int i = 0; i < num; ++i) {
+		const EntitySpawnInfo_t& info = infos[i];
+		if (!info.m_pEntity || !info.m_pEntity->m_pInstance || !info.m_pKeyValues)
+			continue;
+
+		const char* hammerId = info.m_pKeyValues->GetString(hammerUniqueIdKey);
+		if (*hammerId == '\0')
+			continue;
+
+		auto entity = static_cast<CBaseEntity*>(info.m_pEntity->m_pInstance);
+		entity->m_sUniqueHammerID->Set(hammerId);
+	}
+	return polyhook::ResultType::Ignored;
+}
+
+#if defined (CS2)
+polyhook::ResultType Hook_SOCacheSubscribed(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
+	auto inv = polyhook::GetArgument<CCSPlayerInventory*>(params, 0);
+	inventory::DropOwnCache(inv);
+	inventory::SaveGameLoadout(inv);
+	inventory::ValidateCreatedItems(inv);
+
+	auto player = inventory::GetOwner(inv);
+	if (player) {
+		g_ClientInventoryLoadedListenerManager(player->GetPlayerSlot());
+	}
+	return polyhook::ResultType::Ignored;
+}
+
+polyhook::ResultType Hook_SOCacheUnsubscribed(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
+	auto inv = polyhook::GetArgument<CCSPlayerInventory*>(params, 0);
+	inventory::Forget(inv);
+	return polyhook::ResultType::Ignored;
+}
+
+polyhook::ResultType Hook_SOChanged(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
+	struct Snapshot {
+		explicit Snapshot(CCSPlayerInventory* inv) : inventory(inv) {
+			std::copy_n(&inv->m_LoadoutItems[0][0], LOADOUT_COUNT * LOADOUT_SLOT_COUNT, &loadout[0][0]);
+		}
+
+		CCSPlayerInventory* inventory;
+		LoadoutSlot_t loadout[LOADOUT_COUNT][LOADOUT_SLOT_COUNT];
+	};
+	static std::vector<Snapshot> s_snapshots;
+
+	auto inv = polyhook::GetArgument<CCSPlayerInventory*>(params, 0);
+	if (type == polyhook::CallbackType::Pre) {
+		s_snapshots.emplace_back(inv);
+		return polyhook::ResultType::Ignored;
+	}
+
+	if (s_snapshots.empty())
+		return polyhook::ResultType::Ignored;
+	const Snapshot snapshot = s_snapshots.back();
+	s_snapshots.pop_back();
+	if (snapshot.inventory != inv)
+		return polyhook::ResultType::Ignored;
+
+	auto player = inventory::GetOwner(inv);
+	bool blocked = false;
+	for (int team = 0; team < LOADOUT_COUNT; ++team) {
+		for (int slot = 0; slot < LOADOUT_SLOT_COUNT; ++slot) {
+			const LoadoutSlot_t& before = snapshot.loadout[team][slot];
+			const LoadoutSlot_t& after = inv->m_LoadoutItems[team][slot];
+			if (before.m_ItemID == after.m_ItemID && before.m_ItemDefIndex == after.m_ItemDefIndex)
+				continue;
+
+			inventory::SaveGameLoadoutSlot(inv, team, slot);
+			if (!player)
+				continue;
+
+			ResultType result = ResultType::Continue;
+			if (auto listeners = g_ClientLoadoutChangedListenerManager.Get()) {
+				for (const auto& listener : listeners->handlers) {
+					result = std::max(result, listener(player->GetPlayerSlot(), static_cast<CSTeam>(team), static_cast<loadout_slot_t>(slot)));
+					if (result == ResultType::Stop)
+						break;
+				}
+			}
+
+			if (result >= ResultType::Handled) {
+				inv->m_LoadoutItems[team][slot] = before;
+				blocked = true;
+			}
+		}
+	}
+
+	if (blocked) {
+		inv->SendInventoryUpdateEvent();
+	}
+	return polyhook::ResultType::Ignored;
+}
+
+polyhook::ResultType Hook_GiveNamedItem(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
+	auto player = g_PlayerManager.ToPlayer(polyhook::GetArgument<CPlayerPawnComponent*>(params, 0));
+	if (!player)
+		return polyhook::ResultType::Ignored;
+
+	int playerSlot = player->GetPlayerSlot();
+	if (type == polyhook::CallbackType::Post) {
+		if (auto entity = static_cast<CBaseEntity*>(polyhook::GetReturnPointer(ret))) {
+			g_ClientGiveNamedItemPostListenerManager(playerSlot, entity->GetRefEHandle().ToInt());
+		}
+		return polyhook::ResultType::Ignored;
+	}
+
+	auto name = polyhook::GetArgument<const char*>(params, 1);
+	if (!name || polyhook::GetArgument<const CEconItemView*>(params, 3))
+		return polyhook::ResultType::Ignored;
+
+	uint64 itemId = 0;
+	if (auto listeners = g_ClientGiveNamedItemListenerManager.Get()) {
+		plg::string itemName(name);
+		for (const auto& listener : listeners->handlers) {
+			uint64 id = listener(playerSlot, itemName);
+			if (!itemId) {
+				itemId = id;
+			}
+		}
+	}
+
+	auto item = itemId ? inventory::GetItemView(playerSlot, itemId) : nullptr;
+	if (!item)
+		return polyhook::ResultType::Ignored;
+
+	polyhook::SetArgument<CEconItemView*>(params, 3, item);
+	return polyhook::ResultType::Handled;
+}
+#endif
 
 polyhook::ResultType Hook_OnEntityDeleted(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
 	auto entity = polyhook::GetArgument<CBaseEntity*>(params, 1);
@@ -678,8 +957,13 @@ polyhook::ResultType Hook_OnEntityDeleted(polyhook::HookHandle hook, polyhook::P
 		g_pGameRulesProxy = nullptr;
 		g_pGameRules = nullptr;
 	} else if (name.ends_with("team_manager")) {
-		g_TeamManagers.erase(entity->m_iTeamNum);
+		g_TeamManagers.erase(static_cast<CSTeam>(*entity->m_iTeamNum));
 	} else if (entity == g_pPointScript) {
+#if defined (CS2)
+		// CSScript::ResolveModule uses the last script without checking it, so a deleted one must not stay there
+		static auto offset = GetOrLog(g_pGameConfig->GetOffset("CCSScript_EntityScript"));
+		g_pScripts->FindAndRemove(reinterpret_cast<uint8_t*>(g_pPointScript) + offset);
+#endif
 		g_pPointScript = nullptr;
 	}
 
@@ -700,6 +984,51 @@ polyhook::ResultType Hook_ProcessRespondCvarValue(polyhook::HookHandle hook, pol
 	auto msg = polyhook::GetArgument<CCLCMsg_RespondCvarValue_t*>(params, 1);
 
 	g_PlayerManager.OnRespondCvarValue(client, *msg);
+	return polyhook::ResultType::Ignored;
+}
+
+polyhook::ResultType Hook_ProcessVoiceData(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
+	auto client = polyhook::GetArgument<CServerSideClientBase*>(params, 0);
+
+	// Counts muted players too, so plugins can tell them why nobody hears them
+	g_PlayerManager.OnClientVoiceData(client->GetPlayerSlot());
+
+	auto player = g_PlayerManager.ToPlayer(client);
+	if (player != nullptr && (player->GetVoiceFlags() & Speak_Muted)) {
+		polyhook::SetReturn<bool>(ret, true);
+		return polyhook::ResultType::Supercede;
+	}
+
+	// The engine broadcasts this message after the hook, so changes reach every listener
+	auto msg = const_cast<CCLCMsg_VoiceData_t*>(polyhook::GetArgument<const CCLCMsg_VoiceData_t*>(params, 1));
+	if (g_UserMessageManager.ExecuteClientVoiceDataCallbacks(client->GetPlayerSlot().Get(), msg) >= ResultType::Handled) {
+		polyhook::SetReturn<bool>(ret, true);
+		return polyhook::ResultType::Supercede;
+	}
+
+	return polyhook::ResultType::Ignored;
+}
+
+polyhook::ResultType Hook_IsHearingClient(polyhook::HookHandle hook, polyhook::ParametersHandle params, int count, polyhook::ReturnHandle ret, polyhook::CallbackType type) {
+	auto client = polyhook::GetArgument<CServerSideClientBase*>(params, 0);
+	auto senderSlot = CPlayerSlot(polyhook::GetArgument<int>(params, 1));
+
+	// The sender's own voice is the loopback setting of the client
+	if (client->GetPlayerSlot() == senderSlot) {
+		return polyhook::ResultType::Ignored;
+	}
+
+	auto receiver = g_PlayerManager.ToPlayer(client);
+	auto sender = g_PlayerManager.ToPlayer(senderSlot);
+	if (receiver == nullptr || sender == nullptr) {
+		return polyhook::ResultType::Ignored;
+	}
+
+	if (auto hearing = receiver->CanHearVoice(*sender)) {
+		polyhook::SetReturn<bool>(ret, *hearing);
+		return polyhook::ResultType::Supercede;
+	}
+
 	return polyhook::ResultType::Ignored;
 }
 
@@ -782,13 +1111,20 @@ Result<void> SetupHooks() {
 	CHECK(g_HookManager.AddHookVTableFunc<PostEventAbstract>(STR(IGameEventSystem::PostEventAbstract), &IGameEventSystem::PostEventAbstract, g_pGameEventSystem, Hook_PostEvent, {Pre, Post}));
 	CHECK(g_HookManager.AddHookVTableFunc(STR(INetworkMessages::SerializeAbstract), &INetworkMessages::SerializeAbstract, g_pNetworkMessages, Hook_Serialize, {Pre}));
 
+#if PLATFORM_WINDOWS
+	// The cast describes the hook's physical signature; it is never called as a member pointer.
+	using CreateFakeClientAbi = CPlayerSlot*(IVEngineServer2::*)(CPlayerSlot*, const char*);
+	CHECK(g_HookManager.AddHookVTableFunc(STR(IVEngineServer2::CreateFakeClient), reinterpret_cast<CreateFakeClientAbi>(&IVEngineServer2::CreateFakeClient), g_pEngineServer, Hook_CreateFakeClient, {Pre}));
+#else
 	CHECK(g_HookManager.AddHookVTableFunc(STR(IVEngineServer2::CreateFakeClient), &IVEngineServer2::CreateFakeClient, g_pEngineServer, Hook_CreateFakeClient, {Pre}));
+#endif
 	CHECK(g_HookManager.AddHookVTableFunc(STR(IServerGameClients::OnClientConnected), &IServerGameClients::OnClientConnected, g_pSource2GameClients, Hook_OnClientConnected, {Post}));
+	CHECK(g_HookManager.AddHookVTableFunc(STR(IServerGameClients::CanHLTVClientConnect), &IServerGameClients::CanHLTVClientConnect, g_pSource2GameClients, Hook_CanHLTVClientConnect, {Pre}));
 	CHECK(g_HookManager.AddHookVTableFunc(STR(IServerGameClients::ClientCommand), &IServerGameClients::ClientCommand, g_pSource2GameClients, Hook_ClientCommand, {Pre}));
 	CHECK(g_HookManager.AddHookVTableFunc(STR(IServerGameClients::ClientActive), &IServerGameClients::ClientActive, g_pSource2GameClients, Hook_ClientActive, {Post}));
 	CHECK(g_HookManager.AddHookVTableFunc(STR(IServerGameClients::ClientPutInServer), &IServerGameClients::ClientPutInServer, g_pSource2GameClients, Hook_ClientPutInServer, {Post}));
+	CHECK(g_HookManager.AddHookVTableFunc(STR(IServerGameClients::ClientDisconnect), &IServerGameClients::ClientDisconnect, g_pSource2GameClients, Hook_ClientDisconnect, {Pre}));
 	CHECK(g_HookManager.AddHookVTableFunc(STR(IServerGameClients::ClientSettingsChanged), &IServerGameClients::ClientSettingsChanged, g_pSource2GameClients, Hook_ClientSettingsChanged, {Post}));
-	CHECK(g_HookManager.AddHookVTableFunc(STR(IServerGameClients::ClientFullyConnect), &IServerGameClients::ClientFullyConnect, g_pSource2GameClients, Hook_ClientFullyConnect, {Post}));
 	CHECK(g_HookManager.AddHookVTableFunc(STR(INetworkServerService::StartupServer), &INetworkServerService::StartupServer, g_pNetworkServerService, Hook_StartupServer, {Post}));
 	CHECK(g_HookManager.AddHookVTableFunc(STR(INetworkServerService::DisconnectGameNow), &INetworkServerService::DisconnectGameNow, g_pNetworkServerService, Hook_DisconnectGameNow, {Post}));
 	CHECK(g_HookManager.AddHookVTableFunc(STR(ISource2Server::GameServerSteamAPIActivated), &ISource2Server::GameServerSteamAPIActivated, g_pSource2Server, Hook_GameServerSteamAPIActivated, {Post}));
@@ -807,8 +1143,12 @@ Result<void> SetupHooks() {
 	CHECK(g_HookManager.AddHookVTableFunc(STR(IEntityListener::OnEntityDeleted), &IEntityListener::OnEntityDeleted, pSource2GameEntitiesEntityListener, Hook_OnEntityDeleted, {Post}));
 	CHECK(g_HookManager.AddHookVTableFunc(STR(IEntityListener::OnEntityParentChanged), &IEntityListener::OnEntityParentChanged, pSource2GameEntitiesEntityListener, Hook_OnEntityParentChanged, {Post}));
 
-	//using LogDirect = LoggingResponse_t (*)(void* loggingSystem, LoggingChannelID_t channel, LoggingSeverity_t severity, LeafCodeInfo_t*, LoggingMetaData_t*, Color, char const*, va_list*);
-	//CHECK(g_HookManager.AddHookDetourFunc<LogDirect>("LogDirect", Hook_LogDirect, {Pre}));
+	if (!g_pCoreConfig->FilterConsoleCleaner.empty()) {
+		using LogDirect = LoggingResponse_t (*)(void* loggingSystem, LoggingChannelID_t channel, LoggingSeverity_t severity, const void* context, const char* message, va_list* args);
+		if (auto result = g_HookManager.AddHookDetourFunc<LogDirect>("LogDirect", Hook_LogDirect, {Pre}); !result) {
+			plg::print(LS_WARNING, "FilterConsoleCleaner is disabled: {}\n", result.error());
+		}
+	}
 
 	static Memory CLuaVM;
 	UNWRAP(CLuaVM, g_pGameConfig->GetVTable("CLuaVM"));
@@ -825,17 +1165,29 @@ Result<void> SetupHooks() {
 #if defined (CS2)
 	using HostStateRequestFn = void* (*)(CHostStateMgr *manager, CHostStateRequest* request);
 	CHECK(g_HookManager.AddHookDetourFunc<HostStateRequestFn>("CHostStateMgr::StartNewRequest", Hook_HostStateRequest, {Pre}));
+	CHECK(g_HookManager.AddHookVTableFunc(STR(IEngineServiceMgr::SwitchToLoop), &IEngineServiceMgr::SwitchToLoop, g_pEngineServiceMgr, Hook_SwitchToLoop, {Pre}));
 	using ReplyConnectionFn = void (*)(CNetworkGameServerBase *server, CServerSideClient* client);
 	CHECK(g_HookManager.AddHookDetourFunc<ReplyConnectionFn>("CNetworkGameServer::ReplyConnection", Hook_ReplyConnection, {Pre, Post}));
-	using FireOutputInternalFn = void(*)(CEntityIOOutput*, CEntityInstance*, CEntityInstance*, const CPulseArgumentPack*, const CPulseInputParamMap*, const CVariant*, float);
+	using FireOutputInternalFn = void(*)(CEntityIOOutput*, CEntityInstance*, CEntityInstance*, const CPulseArgumentPack*, float, const CPulseInputParamMap*, const CVariant*);
 	CHECK(g_HookManager.AddHookDetourFunc<FireOutputInternalFn>("CEntityIOOutput::FireOutputInternal", Hook_FireOutputInternal, {Pre, Post}));
+
+	static Memory CGameEntitySystem;
+	UNWRAP(CGameEntitySystem, g_pGameConfig->GetVTable("CGameEntitySystem"));
+	CHECK(g_HookManager.AddHookVFuncFunc(STR(CEntitySystem::Spawn), &CEntitySystem::Spawn, CGameEntitySystem, Hook_EntitySystemSpawn, {Pre}));
 
 	static Memory CServerSideClient;
 	UNWRAP(CServerSideClient, g_pGameConfig->GetVTable("CServerSideClient"));
 	CHECK(g_HookManager.AddHookVFuncFunc(STR(CServerSideClientBase::ProcessRespondCvarValue), &CServerSideClientBase::ProcessRespondCvarValue, CServerSideClient, Hook_ProcessRespondCvarValue, {Pre}));
+	CHECK(g_HookManager.AddHookVFuncFunc(STR(CServerSideClientBase::ProcessVoiceData), &CServerSideClientBase::ProcessVoiceData, CServerSideClient, Hook_ProcessVoiceData, {Pre}));
+	CHECK(g_HookManager.AddHookVFuncFunc(STR(CServerSideClientBase::IsHearingClient), &CServerSideClientBase::IsHearingClient, CServerSideClient, Hook_IsHearingClient, {Pre}));
 	CHECK(g_HookManager.AddHookVFuncFunc(STR(CServerSideClientBase::SendNetMessage), &CServerSideClientBase::SendNetMessage, CServerSideClient, Hook_SendNetMessage, {Pre}));
 	CHECK(g_HookManager.AddHookVFuncFunc(STR(CServerSideClientBase::PerformDisconnection), &CServerSideClientBase::PerformDisconnection, CServerSideClient, Hook_PerformDisconnection, {Pre}));
+	CHECK(g_HookManager.AddHookVFuncFunc(STR(CServerSideClientBase::Reactivate), &CServerSideClientBase::Reactivate, CServerSideClient, Hook_Reactivate, {Post}));
 	CHECK(g_HookManager.AddHookVFuncFunc(STR(CServerSideClientBase::ProcessSignonStateMsg), &CServerSideClientBase::ProcessSignonStateMsg, CServerSideClient, Hook_ProcessSignonStateMsg, {Post}));
+
+	static Memory CHLTVClient;
+	UNWRAP(CHLTVClient, g_pGameConfig->GetVTable("CHLTVClient"));
+	CHECK(g_HookManager.AddHookVFuncFunc(STR(CServerSideClientBase::SendNetMessage), &CServerSideClientBase::SendNetMessage, CHLTVClient, Hook_SendNetMessage_HLTVClient, {Pre}));
 
 	static Memory CGameRulesGameSystem;
 	UNWRAP(CGameRulesGameSystem, g_pGameConfig->GetVTable("CGameRulesGameSystem"));
@@ -843,6 +1195,26 @@ Result<void> SetupHooks() {
 
 	using TerminateRoundFn = void(*)(CGameRules*, float, uint32_t, uint64_t, uint32_t);
 	CHECK(g_HookManager.AddHookDetourFunc<TerminateRoundFn>("CGameRules::TerminateRound", Hook_TerminateRound, {Pre}));
+
+#if defined (CS2)
+	static Memory CCSPlayerInventory;
+	UNWRAP(CCSPlayerInventory, g_pGameConfig->GetVTable("CCSPlayerInventory"));
+#if PLATFORM_WINDOWS
+	using SOCacheSubscribedFn = void(GCSDK::ISharedObjectListener::*)(const GCSDK::SOID_t*, GCSDK::CGCClientSharedObjectCache*, GCSDK::ESOCacheEvent);
+	using SOChangedFn = void(GCSDK::ISharedObjectListener::*)(const GCSDK::SOID_t*, const GCSDK::CSharedObject*, GCSDK::ESOCacheEvent);
+#else
+	using SOCacheSubscribedFn = void(GCSDK::ISharedObjectListener::*)(uint64, uint64, GCSDK::CGCClientSharedObjectCache*, GCSDK::ESOCacheEvent);
+	using SOChangedFn = void(GCSDK::ISharedObjectListener::*)(uint64, uint64, const GCSDK::CSharedObject*, GCSDK::ESOCacheEvent);
+#endif
+	CHECK(g_HookManager.AddHookVFuncFunc<SOCacheSubscribedFn>(STR(GCSDK::ISharedObjectListener::SOCacheSubscribed), std::bit_cast<SOCacheSubscribedFn>(&GCSDK::ISharedObjectListener::SOCacheSubscribed), CCSPlayerInventory, Hook_SOCacheSubscribed, {Post}));
+	CHECK(g_HookManager.AddHookVFuncFunc<SOCacheSubscribedFn>(STR(GCSDK::ISharedObjectListener::SOCacheUnsubscribed), std::bit_cast<SOCacheSubscribedFn>(&GCSDK::ISharedObjectListener::SOCacheUnsubscribed), CCSPlayerInventory, Hook_SOCacheUnsubscribed, {Pre}));
+	CHECK(g_HookManager.AddHookVFuncFunc<SOChangedFn>(STR(GCSDK::ISharedObjectListener::SOCreated), std::bit_cast<SOChangedFn>(&GCSDK::ISharedObjectListener::SOCreated), CCSPlayerInventory, Hook_SOChanged, {Pre, Post}));
+	CHECK(g_HookManager.AddHookVFuncFunc<SOChangedFn>(STR(GCSDK::ISharedObjectListener::SOUpdated), std::bit_cast<SOChangedFn>(&GCSDK::ISharedObjectListener::SOUpdated), CCSPlayerInventory, Hook_SOChanged, {Pre, Post}));
+	CHECK(g_HookManager.AddHookVFuncFunc<SOChangedFn>(STR(GCSDK::ISharedObjectListener::SODestroyed), std::bit_cast<SOChangedFn>(&GCSDK::ISharedObjectListener::SODestroyed), CCSPlayerInventory, Hook_SOChanged, {Pre, Post}));
+
+	using GiveNamedItemFn = CBaseEntity* (*)(CCSPlayer_ItemServices*, const char*, int, const CEconItemView*, bool, const Vector*);
+	CHECK(g_HookManager.AddHookDetourFunc<GiveNamedItemFn>("CCSPlayer_ItemServices::GiveNamedItem", reinterpret_cast<uintptr_t>(addresses::CCSPlayer_ItemServices_GiveNamedItem), Hook_GiveNamedItem, {Pre, Post}));
+#endif
 
 	using ScriptGetAddonFn = uint64(*)();
 	CHECK(g_HookManager.AddHookDetourFunc<ScriptGetAddonFn>("ScriptGetAddon", Hook_ScriptGetAddon, {Pre}));
@@ -886,9 +1258,11 @@ Result<void> ServerStartup() {
 	g_pNetworkGameServer = g_pNetworkServerService->GetIGameServer();
 	if (g_pNetworkGameServer != nullptr) {
 		gpGlobals = g_pNetworkGameServer->GetGlobals();
-		CHECK(g_HookManager.AddHookVTableFunc(STR(CNetworkGameServerBase::ActivateServer), &CNetworkGameServerBase::ActivateServer, g_pNetworkGameServer, Hook_ActivateServer, {Post}));
-		CHECK(g_HookManager.AddHookVTableFunc(STR(CNetworkGameServerBase::SpawnServer), &CNetworkGameServerBase::SpawnServer, g_pNetworkGameServer, Hook_SpawnServer, {Post}));
-		CHECK(g_HookManager.AddHookVTableFunc(STR(CNetworkGameServerBase::ConnectClient), &CNetworkGameServerBase::ConnectClient, g_pNetworkGameServer, Hook_ConnectClient, {Pre}));
+		// The engine allocates a new server on every startup, possibly at the same address, so hook the class vtable instead of the object
+		void* pNetworkGameServer = *reinterpret_cast<void**>(g_pNetworkGameServer);
+		CHECK(g_HookManager.AddHookVFuncFunc(STR(CNetworkGameServerBase::ActivateServer), &CNetworkGameServerBase::ActivateServer, pNetworkGameServer, Hook_ActivateServer, {Post}));
+		CHECK(g_HookManager.AddHookVFuncFunc(STR(CNetworkGameServerBase::SpawnServer), &CNetworkGameServerBase::SpawnServer, pNetworkGameServer, Hook_SpawnServer, {Post}));
+		CHECK(g_HookManager.AddHookVFuncFunc(STR(CNetworkGameServerBase::ConnectClient), &CNetworkGameServerBase::ConnectClient, pNetworkGameServer, Hook_ConnectClient, {Pre}));
 	}
 
 	g_pGameEntitySystem = GameEntitySystem();
@@ -909,15 +1283,20 @@ plg::PluginResult Source2SDK::OnPluginStart() {
 	plg::print(LS_DETAILED, "[OnPluginStart] - Source2SDK!\n");
 
 	{
+		auto name = GetName();
 		auto result = globals::Initialize({
-		   { "base", GetLocation() },
-		   { "configs", plg::GetConfigsDir() },
-		   { "data", plg::GetDataDir() },
+		   { "base", GetLocation() + "/" + name + "." },
+		   { "configs", plg::GetConfigsDir() + "/" + name + "/" + name + "." },
+		   { "data", plg::GetDataDir() + "/" + name + "/" + name + "." },
 	   });
 		if (!result) {
 			return plg::PluginResult{ result.error() };
 		}
 	}
+
+#if defined (CS2)
+	g_MultiAddonManager.OnPluginStart();
+#endif
 
 	{
 		auto result = SetupHooks();
@@ -933,17 +1312,43 @@ plg::PluginResult Source2SDK::OnPluginStart() {
 		}
 	}
 
+	const char* map = gpGlobals ? gpGlobals->mapname.ToCStr() : nullptr;
+	bool lateLoad = map && *map;
+
+#if defined (CS2)
+	if (lateLoad) {
+		g_MultiAddonManager.RestoreCurrentWorkshopMap(map);
+	}
+#endif
+
+	if (g_pEngineServer->IsDedicatedServer() && SteamGameServer()) {
+		OnSteamAPIActivated(false);
+	}
+
+	if (lateLoad) {
+		plg::print(LS_MESSAGE, "Plugin loaded in the middle of a map, reloading map {}\n", map);
+#if defined (CS2)
+		g_MultiAddonManager.ReloadMap();
+#else
+		g_pEngineServer->ServerCommand(std::format("changelevel {}", map).c_str());
+#endif
+	}
+
 	return{};
 }
 
 plg::PluginResult Source2SDK::OnPluginEnd() {
-	globals::Terminate();
+#if defined (CS2)
+	inventory::Shutdown();
+#endif
 	g_HookManager.UnhookAll();
 	g_PlayerManager.OnSteamAPIDeactivated();
 #if defined (CS2)
-	g_MultiAddonManager.OnSteamAPIDeactivated();
+	g_MultiAddonManager.OnPluginEnd();
 #endif
 	UnregisterEventListeners();
+	g_pGameEventManager->RemoveListener(&g_EventManager);
+	globals::Terminate();
 
 	plg::print(LS_DETAILED, "[OnPluginEnd] = Source2SDK!\n");
 

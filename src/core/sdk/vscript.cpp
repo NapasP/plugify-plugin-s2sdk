@@ -80,7 +80,7 @@ namespace vscript {
 										   scriptFunction->m_desc.m_pszDescription : "(none)");
 		plg::print(LS_DETAILED, "│ Returns:     {}\n", GetScriptTypeName(scriptFunction->m_desc.m_ReturnType));
 		plg::print(LS_DETAILED, "│ Parameters:  {}\n", scriptFunction->m_desc.m_iParamCount);
-		plg::print(LS_DETAILED, "│ Address:     {:#x}\n", reinterpret_cast<uintptr_t>(binding.funcadr));
+		plg::print(LS_DETAILED, "│ Address:     {:#x}\n", reinterpret_cast<uintptr_t>(binding.funcaddr));
 		plg::print(LS_DETAILED, "│ Virtual:     {}\n", binding.vtable_index != -1 ? "yes" : "no");
 		if (binding.vtable_index != -1) {
 			plg::print(LS_DETAILED, "│ VTable idx:  {}\n", binding.vtable_index);
@@ -93,7 +93,10 @@ namespace vscript {
 
 	void RegisterScriptClass(ScriptClassDesc_t* classDesc, void* instance) {
 		std::string_view className = classDesc->m_pszScriptName;
-		if (scriptClassMap.contains(className)) {
+		if (auto it = scriptClassMap.find(className); it != scriptClassMap.end()) {
+			if (instance) {
+				it->second.instance = instance;
+			}
 			return;
 		}
 
@@ -151,7 +154,7 @@ namespace vscript {
 		scriptClassMap.emplace(className, createClass());
 	}
 
-	VScriptBinding GetBinding(std::string_view className, std::string_view functionName) {
+	VScriptBinding FindBinding(std::string_view className, std::string_view functionName) {
 		auto it = scriptClassMap.find(className);
 		if (it != scriptClassMap.end()) {
 			auto& table = it->second;
@@ -161,15 +164,20 @@ namespace vscript {
 			}
 		}
 		plg::print(
-			LS_ERROR,
-			"vscript::GetBinding(): '{}' was not found in '{}'!\n",
+			scriptClassMap.empty() ? LS_WARNING : LS_ERROR,
+			"vscript::FindBinding(): '{}' was not found in '{}'!\n",
 			functionName,
 			className
 		);
 		return {};
 	}
 
-	VScriptBinding GetBinding(const char* className, const char* functionName) {
-		return GetBinding(std::string_view(className), std::string_view(functionName));
+	void* FindInstance(std::string_view className) {
+		auto it = scriptClassMap.find(className);
+		return it != scriptClassMap.end() ? it->second.instance : nullptr;
+	}
+
+	VScriptBinding FindBinding(const char* className, const char* functionName) {
+		return FindBinding(std::string_view(className), std::string_view(functionName));
 	}
 }

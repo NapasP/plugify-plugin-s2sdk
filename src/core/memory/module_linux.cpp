@@ -213,6 +213,8 @@ void CModule::DumpExports(void* module_base)
     }
 }
 
+CModule::~CModule() = default;
+
 CAddress CModule::GetFunctionByName(std::string_view proc_name) const
 {
     if (auto it = _exports.find(proc_name); it != _exports.end())
@@ -263,6 +265,10 @@ std::vector<CModule::RunTimeTypeInfo> CModule::GetRuntimeTypeInfos() const
 			// Check if all three are valid (complete typeinfo set found)
 			if (class_typeinfo.IsValid() && si_class_typeinfo.IsValid() && vmi_class_typeinfo.IsValid()) {
 				static_cast<std::vector<RunTimeTypeInfo>*>(data)->emplace_back(class_typeinfo, si_class_typeinfo, vmi_class_typeinfo);
+			}
+
+			if (handle) {
+				dlclose(handle);
 			}
 
 			return 0;
